@@ -9,6 +9,9 @@ Writes:
 """
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
+
+import requests
 
 from common import (
     GAME_TYPES,
@@ -113,9 +116,19 @@ def fetch_game_log(player_id, season):
 
 
 def fetch_team_stats(season, name_to_code):
-    url = f"{NHL_STATS_API}/team/summary"
-    params = {"cayenneExp": f"seasonId={season} and gameTypeId=2"}
-    payload = get_json(url, params=params) or {}
+    """Team shots for/against per game. Only a fallback for the model's
+    opponent adjustment (the per-position box-score numbers from
+    fetch_matchups.py come first), so a failure here is logged and skipped
+    rather than failing the run -- this endpoint started rejecting the
+    query with a 400 in Dec 2026 with no change on our side."""
+    # Spaces encoded as %20 rather than requests' default "+", which the
+    # stats API's cayenneExp parser has been picky about.
+    expr = quote(f"seasonId={season} and gameTypeId=2", safe="=")
+    try:
+        payload = get_json(f"{NHL_STATS_API}/team/summary?cayenneExp={expr}") or {}
+    except requests.RequestException as exc:
+        print(f"::warning::Team stats for {season} unavailable ({exc}); continuing without them.")
+        return {}
     out = {}
     for row in payload.get("data", []):
         code = name_to_code.get(normalize_name(row.get("teamFullName", "")))
